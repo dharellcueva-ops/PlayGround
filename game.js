@@ -200,6 +200,34 @@ const walker = makeWalker(); walker.visible = false; scene.add(walker);
 let mode = 'drive', speed = 0, throttle = false, playerYaw = 0, heading = 0, playerRouteT = 0;
 let walkLook = 0, walkPitch = 0, walkSpeed = 0, walkStep = 0;
 let engineOsc = null, engineGain = null, audioContext = null, audioEnabled = true;
+
+const defaultSave = {
+  money: 18500,
+  owned: ['Hillside GT-R'],
+  activeCar: 'Hillside GT-R',
+  houseOwned: true,
+  upgrades: { engine: 0, handling: 0, paint: 0 }
+};
+let worldSave = (() => { try { return { ...defaultSave, ...JSON.parse(localStorage.getItem('ridgeRunSave') || '{}') }; } catch { return { ...defaultSave }; } })();
+const properties = {
+  house: { name: 'My Safehouse', position: new THREE.Vector3(-38, 0, 5), radius: 16 },
+  garage: { name: 'Hillside Garage', position: new THREE.Vector3(48, 0, 4), radius: 18 },
+  dealer: { name: 'Rizal Motor Hub', position: new THREE.Vector3(-4, 0, -68), radius: 18 }
+};
+function saveWorld() { localStorage.setItem('ridgeRunSave', JSON.stringify(worldSave)); updateWallet(); }
+function updateWallet() { if ($('moneyValue')) $('moneyValue').textContent = `₱${worldSave.money.toLocaleString('en-PH')}`; }
+updateWallet();
+
+function makePropertyMarker(property, color) {
+  const base = terrainHeight(property.position.x, property.position.z);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(5.5, 6.2, 28), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .85, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2; ring.position.set(property.position.x, base + .24, property.position.z); scene.add(ring);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(.12, .12, 12, 8), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .35 }));
+  beam.position.set(property.position.x, base + 6, property.position.z); scene.add(beam);
+}
+makePropertyMarker(properties.house, 0xd8e6a8);
+makePropertyMarker(properties.garage, 0xf3bd72);
+makePropertyMarker(properties.dealer, 0x82b7ba);
 const pressed = new Set(), touchPressed = new Set();
 function isDown(...keys) { return keys.some((key) => pressed.has(key) || touchPressed.has(key)); }
 function setMode(next) {
@@ -217,7 +245,11 @@ window.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(key)) event.preventDefault();
   pressed.add(key);
-  if (key === 'e' && !event.repeat) setMode(mode === 'drive' ? 'walk' : 'drive');
+  if (key === 'e' && !event.repeat) {
+    const nearby = getNearbyProperty();
+    if (nearby) openPropertyPanel(nearby);
+    else setMode(mode === 'drive' ? 'walk' : 'drive');
+  }
   if (key === 'enter' && !event.repeat && !$('raceStatus').classList.contains('hidden')) return;
   if (key === 'enter' && !event.repeat) startRace();
 });
@@ -324,6 +356,10 @@ function finishRace(won) {
   $('raceStatus').classList.add('hidden');
   $('finishBanner').classList.remove('hidden');
   $('finishTitle').textContent = won ? 'RIDGE RUNNER' : 'THE GHOST WAS FASTER';
+  if (won) {
+    worldSave.money += 1250;
+    saveWorld();
+  }
   $('finishDetail').textContent = won
     ? `You beat Mika. Time ${$('raceTime').textContent} · Reward ₱1,250`
     : `Mika crossed first · Your time ${$('raceTime').textContent}`;
@@ -346,6 +382,83 @@ function updateDestination(name) {
   }
 }
 document.querySelectorAll('.destination').forEach((button) => button.addEventListener('click', () => updateDestination(button.dataset.dest)));
+
+function getNearbyProperty() {
+  if (mode === 'drive') return null;
+  const pos = walker.position;
+  let nearest = null, best = Infinity;
+  for (const [id, property] of Object.entries(properties)) {
+    const distance = pos.distanceTo(new THREE.Vector3(property.position.x, pos.y, property.position.z));
+    if (distance < property.radius && distance < best) { nearest = id; best = distance; }
+  }
+  return nearest;
+}
+
+function closePropertyPanel() {
+  $('worldPanel').classList.add('hidden');
+}
+
+function openPropertyPanel(id) {
+  const panel = $('worldPanel');
+  panel.classList.remove('hidden');
+  $('panelTitle').textContent = properties[id].name;
+  if (id === 'house') {
+    $('panelKicker').textContent = 'OWNED PROPERTY';
+    $('panelBody').innerHTML = `<div class="property-hero"><span>SAFEHOUSE / ANTIPOLO</span><strong>Your garage and wardrobe are available.</strong></div><div class="panel-actions"><button data-house="sleep">REST &amp; SAVE <b>FREE</b></button><button data-house="garage">VIEW OWNED CARS <b>${worldSave.owned.length}</b></button></div>`;
+  } else if (id === 'garage') {
+    $('panelKicker').textContent = 'CUSTOM WORKSHOP';
+    $('panelBody').innerHTML = `<div class="upgrade-grid">
+      ${upgradeRow('engine', 'Engine tune', 'Acceleration & top speed', 4200)}
+      ${upgradeRow('handling', 'Racing handling', 'Steering & grip', 3600)}
+      ${upgradeRow('paint', 'Signature paint', 'Custom Rizal green', 1800)}
+    </div>`;
+  } else {
+    $('panelKicker').textContent = 'AUTHORIZED DEALER';
+    $('panelBody').innerHTML = `<div class="dealer-grid">
+      ${dealerCar('Ridgeway Turbo', 'RWD · Turbo', 27500, 0x7e9f78)}
+      ${dealerCar('Sierra Trail', 'AWD · Rally', 42000, 0x9b8067)}
+      ${dealerCar('Manila Classic', 'RWD · Sport', 68000, 0x8c9aa6)}
+    </div>`;
+  }
+}
+
+function upgradeRow(id, title, detail, cost) {
+  const level = worldSave.upgrades[id] || 0;
+  return `<div class="upgrade-row"><div><strong>${title}</strong><small>${detail}</small></div><div class="level-dots">${[0,1,2,3].map(i => `<i class="${i < level ? 'on' : ''}"></i>`).join('')}</div><button data-upgrade="${id}" data-cost="${cost}" ${level >= 3 ? 'disabled' : ''}>${level >= 3 ? 'MAX' : `₱${cost.toLocaleString('en-PH')}`}</button></div>`;
+}
+
+function dealerCar(name, detail, cost, color) {
+  const owned = worldSave.owned.includes(name);
+  return `<article class="dealer-car"><div class="dealer-swatch" style="--car-color:#${color.toString(16).padStart(6,'0')}"></div><strong>${name}</strong><small>${detail}</small><button data-buy="${name}" data-cost="${cost}" ${owned ? 'disabled' : ''}>${owned ? 'OWNED' : `₱${cost.toLocaleString('en-PH')}`}</button></article>`;
+}
+
+$('panelClose').addEventListener('click', closePropertyPanel);
+$('worldPanel').addEventListener('click', (event) => {
+  const upgrade = event.target.closest('[data-upgrade]');
+  const buy = event.target.closest('[data-buy]');
+  const house = event.target.closest('[data-house]');
+  if (upgrade) {
+    const id = upgrade.dataset.upgrade, cost = Number(upgrade.dataset.cost);
+    if (worldSave.money < cost) return showToast('NOT ENOUGH CASH', 'Win races or save more pesos.');
+    worldSave.money -= cost; worldSave.upgrades[id] = (worldSave.upgrades[id] || 0) + 1;
+    saveWorld(); openPropertyPanel('garage'); showToast('UPGRADE INSTALLED', `${upgradeRow(id, '', '', cost).includes('Engine') ? 'Vehicle tuned' : 'Vehicle modified'}.`);
+  }
+  if (buy) {
+    const name = buy.dataset.buy, cost = Number(buy.dataset.cost);
+    if (worldSave.money < cost) return showToast('NOT ENOUGH CASH', 'Complete races to earn more money.');
+    worldSave.money -= cost; worldSave.owned.push(name); worldSave.activeCar = name; saveWorld(); openPropertyPanel('dealer');
+    showToast('NEW CAR ACQUIRED', `${name} added to your garage.`);
+  }
+  if (house) {
+    if (house.dataset.house === 'sleep') { saveWorld(); closePropertyPanel(); showToast('PROGRESS SAVED', 'Welcome back to your Antipolo safehouse.'); }
+    else openPropertyPanel('garage');
+  }
+});
+
+$('resetSave').addEventListener('click', () => {
+  if (!confirm('Reset Ridge Run progress?')) return;
+  worldSave = { ...defaultSave, upgrades: { ...defaultSave.upgrades }, owned: [...defaultSave.owned] }; saveWorld(); showToast('SAVE RESET', 'Starting car and wallet restored.');
+});
 
 $('mapExpand').addEventListener('click', () => {
   const card = document.querySelector('.map-card');
@@ -480,6 +593,12 @@ function animate(now) {
 
   updateHUD();
   drawMap();
+  const nearbyProperty = getNearbyProperty();
+  const prompt = $('interactionPrompt');
+  if (nearbyProperty && mode === 'walk') {
+    prompt.classList.remove('hidden');
+    $('interactionLabel').textContent = nearbyProperty === 'house' ? 'ENTER SAFEHOUSE' : nearbyProperty === 'garage' ? 'OPEN GARAGE' : 'ENTER DEALERSHIP';
+  } else prompt.classList.add('hidden');
   setEngineAudio();
 
   if (mode === 'drive') {

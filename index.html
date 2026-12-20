@@ -56,7 +56,11 @@
       <div class="interaction-prompt hidden" id="interactionPrompt"><span id="interactionKey">E</span><div><small>INTERACT</small><strong id="interactionLabel">OPEN GARAGE</strong></div></div>
       <div class="world-panel hidden" id="worldPanel"><div class="world-panel-top"><div><span class="kicker" id="panelKicker">PROPERTY</span><strong id="panelTitle">SAFEHOUSE</strong></div><button id="panelClose" aria-label="Close">×</button></div><div id="panelBody"></div></div>
       <div class="walk-hint hidden" id="walkHint">WASD <span>WALK</span> <b>·</b> MOUSE <span>LOOK</span> <b>·</b> E <span>GET IN</span></div>
-      <div class="touch-controls" id="touchControls"><button data-control="left">◀</button><button data-control="brake">▼</button><button data-control="forward">▲</button><button data-control="right">▶</button></div>
+      <div class="touch-controls" id="touchControls" aria-label="Phone controls">
+        <div class="touch-steering"><button data-control="left" aria-label="Steer left">‹</button><button data-control="right" aria-label="Steer right">›</button></div>
+        <div class="touch-pedals"><button class="touch-hanbrake" id="touchHandbrake" aria-label="Handbrake">HB</button><button data-control="brake" aria-label="Brake and reverse">▼</button><button class="touch-forward" data-control="forward" aria-label="Accelerate">▲</button></div>
+        <button class="touch-action" id="touchAction" aria-label="Interact or enter and exit">E</button>
+      </div>
     </main>
     <script type="module" src="game.js"></script>
   </body>

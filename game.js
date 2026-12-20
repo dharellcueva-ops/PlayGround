@@ -255,11 +255,23 @@ window.addEventListener('keydown', (event) => {
 });
 window.addEventListener('keyup', (event) => pressed.delete(event.key.toLowerCase()));
 window.addEventListener('blur', () => { pressed.clear(); touchPressed.clear(); });
-$('touchControls').querySelectorAll('button').forEach((button) => {
-  const key = button.dataset.control;
+$('touchControls').querySelectorAll('button[data-control]').forEach((button) => {
+  const control = button.dataset.control;
+  const keyMap = { left: 'a', right: 'd', forward: 'w', brake: 's' };
+  const key = keyMap[control] || control;
   const start = (event) => { event.preventDefault(); touchPressed.add(key); button.setPointerCapture?.(event.pointerId); };
   const end = (event) => { event.preventDefault(); touchPressed.delete(key); };
   button.addEventListener('pointerdown', start); button.addEventListener('pointerup', end); button.addEventListener('pointercancel', end); button.addEventListener('lostpointercapture', end);
+});
+
+$('touchHandbrake').addEventListener('pointerdown', (event) => { event.preventDefault(); touchPressed.add(' '); event.currentTarget.setPointerCapture?.(event.pointerId); });
+$('touchHandbrake').addEventListener('pointerup', () => touchPressed.delete(' '));
+$('touchHandbrake').addEventListener('pointercancel', () => touchPressed.delete(' '));
+$('touchAction').addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  const nearby = getNearbyProperty();
+  if (nearby) openPropertyPanel(nearby);
+  else setMode(mode === 'drive' ? 'walk' : 'drive');
 });
 
 // Starting position and facing along the Antipolo approach.

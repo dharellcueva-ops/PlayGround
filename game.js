@@ -159,6 +159,41 @@ function roadsideSign(t, title, sub, side = 1) {
 }
 roadsideSign(.04, 'ANTIPOLO', 'RIZAL CITY OVERLOOK', 1);
 roadsideSign(.66, 'MARILAQUE', 'SIERRA MADRE RIDGE', -1);
+roadsideSign(.31, 'TANAY', 'KM 48 · RIZAL', 1);
+roadsideSign(.88, 'PILILLA', 'SIERRA MADRE', -1);
+
+function roadsideStop(t, title, tint, side = 1, kind = 'eatery') {
+  const p = routePoint(t), tan = routeTangent(t), nx = tan.z * side, nz = -tan.x * side;
+  const x = p.x + nx * 17, z = p.z + nz * 17, y = terrainHeight(x, z);
+  const group = new THREE.Group(); group.position.set(x, y, z); group.rotation.y = Math.atan2(-tan.x, tan.z);
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(8, 4.2, 5), new THREE.MeshStandardMaterial({ color: tint, roughness: .95 })); wall.position.y = 2.1; group.add(wall);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(9, .3, 5.8), new THREE.MeshStandardMaterial({ color: kind === 'gas' ? 0x254d3f : 0x7d4635, roughness: .85 })); roof.position.y = 4.35; group.add(roof);
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(8.7, .35, 1.3), new THREE.MeshStandardMaterial({ color: kind === 'gas' ? 0xe7d5a0 : 0xd7b76c, roughness: .8 })); awning.position.set(0, 3.2, 3); group.add(awning);
+  const signCanvas = document.createElement('canvas'); signCanvas.width = 512; signCanvas.height = 96;
+  const ctx = signCanvas.getContext('2d'); ctx.fillStyle = '#173c31'; ctx.fillRect(0, 0, 512, 96); ctx.fillStyle = '#f4eccd'; ctx.font = 'bold 42px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(title, 256, 63);
+  const signTexture = new THREE.CanvasTexture(signCanvas); signTexture.colorSpace = THREE.SRGBColorSpace;
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(7.7, 1.45), new THREE.MeshBasicMaterial({ map: signTexture })); sign.position.set(0, 4.9, 2.56); group.add(sign);
+  if (kind === 'gas') {
+    for (const px of [-2.4, 0, 2.4]) { const pump = new THREE.Mesh(new THREE.BoxGeometry(.8, 1.6, .7), new THREE.MeshStandardMaterial({ color: 0xe7e1c8, roughness: .5 })); pump.position.set(px, .8, 5); group.add(pump); }
+  } else {
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.1, .7), new THREE.MeshStandardMaterial({ color: 0x604a37 })); counter.position.set(0, 1.25, 2.9); group.add(counter);
+    for (let i = 0; i < 3; i++) { const stool = new THREE.Mesh(new THREE.CylinderGeometry(.22, .22, .45, 8), new THREE.MeshStandardMaterial({ color: 0xa4553a })); stool.position.set(-1.3 + i * 1.3, .25, 4.2); group.add(stool); }
+  }
+  scene.add(group);
+}
+roadsideStop(.23, 'KAPE SA RIDGE', 0x9a7951, 1, 'eatery');
+roadsideStop(.52, 'TANAY GAS & GO', 0xd2c5a0, -1, 'gas');
+roadsideStop(.77, 'LUTONG BAHAY', 0xa77b55, 1, 'eatery');
+
+// Concrete kilometer markers and reflector posts make the mountain road legible at speed.
+for (let i = 1; i <= 12; i++) {
+  const t = i / 13, p = routePoint(t), tan = routeTangent(t), side = i % 2 ? 1 : -1;
+  const x = p.x + tan.z * side * 8.2, z = p.z - tan.x * side * 8.2;
+  const marker = new THREE.Mesh(new THREE.BoxGeometry(.38, 1.05, .32), new THREE.MeshStandardMaterial({ color: 0xd8d2ba, roughness: .9 }));
+  marker.position.set(x, terrainHeight(x, z) + .52, z); scene.add(marker);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(.4, .18, .34), new THREE.MeshBasicMaterial({ color: i % 3 ? 0x286244 : 0xb64c35 }));
+  stripe.position.set(x, terrainHeight(x, z) + .72, z); scene.add(stripe);
+}
 
 function makeCar(color = 0xc3d2ae) {
   const root = new THREE.Group();
@@ -200,6 +235,12 @@ const walker = makeWalker(); walker.visible = false; scene.add(walker);
 let mode = 'drive', speed = 0, throttle = false, playerYaw = 0, heading = 0, playerRouteT = 0;
 let walkLook = 0, walkPitch = 0, walkSpeed = 0, walkStep = 0;
 let engineOsc = null, engineGain = null, audioContext = null, audioEnabled = true;
+let fuel = 100, damage = 100, driftScore = 0, raceType = 'sprint', weatherIndex = 0;
+const weatherModes = [
+  { label: 'CLEAR SKIES', sky: 0x9cae9a, fog: 0x9cae9a, fogDensity: 0.00072, exposure: 1.05, surface: 'ASPHALT', rain: false },
+  { label: 'RIDGE MIST', sky: 0x8c9b91, fog: 0xa3ada3, fogDensity: 0.0018, exposure: 0.92, surface: 'DAMP ASPHALT', rain: false },
+  { label: 'SUMMER RAIN', sky: 0x73847b, fog: 0x7f9187, fogDensity: 0.00135, exposure: 0.82, surface: 'WET ASPHALT', rain: true }
+];
 
 const defaultSave = {
   money: 18500,
@@ -208,7 +249,17 @@ const defaultSave = {
   houseOwned: true,
   upgrades: { engine: 0, handling: 0, paint: 0 }
 };
-let worldSave = (() => { try { return { ...defaultSave, ...JSON.parse(localStorage.getItem('ridgeRunSave') || '{}') }; } catch { return { ...defaultSave }; } })();
+let worldSave = (() => {
+  try {
+    const stored = JSON.parse(localStorage.getItem('ridgeRunSave') || '{}');
+    return {
+      ...defaultSave,
+      ...stored,
+      owned: Array.isArray(stored.owned) ? stored.owned : [...defaultSave.owned],
+      upgrades: { ...defaultSave.upgrades, ...(stored.upgrades || {}) }
+    };
+  } catch { return { ...defaultSave, owned: [...defaultSave.owned], upgrades: { ...defaultSave.upgrades } }; }
+})();
 const properties = {
   house: { name: 'My Safehouse', position: new THREE.Vector3(-38, 0, 5), radius: 16 },
   garage: { name: 'Hillside Garage', position: new THREE.Vector3(48, 0, 4), radius: 18 },
@@ -273,6 +324,17 @@ $('touchAction').addEventListener('pointerdown', (event) => {
   if (nearby) openPropertyPanel(nearby);
   else setMode(mode === 'drive' ? 'walk' : 'drive');
 });
+$('touchRace')?.addEventListener('pointerdown', (event) => { event.preventDefault(); startRace(); });
+$('touchWeather')?.addEventListener('pointerdown', (event) => { event.preventDefault(); weatherIndex = (weatherIndex + 1) % weatherModes.length; applyWeather(); });
+
+window.addEventListener('mousemove', (event) => {
+  if (mode !== 'walk' || document.pointerLockElement !== renderer.domElement) return;
+  walkLook -= event.movementX * 0.0022;
+  walkPitch = clamp(walkPitch - event.movementY * 0.0018, -0.45, 0.55);
+});
+renderer.domElement.addEventListener('click', () => {
+  if (mode === 'walk') renderer.domElement.requestPointerLock?.();
+});
 
 // Starting position and facing along the Antipolo approach.
 const startPoint = routePoint(0.035);
@@ -293,6 +355,19 @@ let countdownValue = 3;
 let raceStartTime = 0;
 let rivalRouteT = 0.018;
 let rivalSpeed = 0;
+let checkpointIndex = 0;
+const checkpointTs = [0.25, 0.5, 0.75, 0.98];
+
+const traffic = [];
+for (let i = 0; i < 5; i++) {
+  const car = makeCar(i % 2 ? 0x718b83 : 0xb9a36f);
+  car.scale.setScalar(.82);
+  car.userData.trafficT = i / 5;
+  car.userData.trafficDirection = i % 2 ? 1 : -1;
+  car.userData.trafficSpeed = 18 + i * 2;
+  scene.add(car);
+  traffic.push(car);
+}
 
 function initAudio() {
   if (audioContext) return;
@@ -353,13 +428,44 @@ function startRace() {
       raceStartTime = performance.now();
       rivalRouteT = 0.018;
       rivalSpeed = 0;
+      checkpointIndex = 0;
+      driftScore = 0;
       $('raceStatus').classList.remove('hidden');
-      $('racePhase').textContent = 'RACE IN PROGRESS';
-      $('raceOpponent').textContent = 'RACING MIKA “GHOST” SANTOS';
+      $('racePhase').textContent = raceType === 'time' ? 'SOLO TIME ATTACK' : raceType === 'drift' ? 'DRIFT SESSION' : 'RACE IN PROGRESS';
+      $('raceOpponent').textContent = raceType === 'time' ? 'BEAT THE TARGET TIME' : raceType === 'drift' ? 'TARGET SCORE 1,200' : 'RACING MIKA “GHOST” SANTOS';
+      $('raceProgress').textContent = raceType === 'drift' ? 'DRIFT SCORE 000 / 1,200' : 'CHECKPOINT 01 / 04';
     }
   }, 800);
 }
 $('raceButton').addEventListener('click', startRace);
+$('raceType').addEventListener('change', (event) => { raceType = event.target.value; });
+$('weatherToggle').addEventListener('click', () => {
+  weatherIndex = (weatherIndex + 1) % weatherModes.length;
+  applyWeather();
+});
+
+function applyWeather() {
+  const weather = weatherModes[weatherIndex];
+  scene.background.setHex(weather.sky);
+  scene.fog = new THREE.FogExp2(weather.fog, weather.fogDensity);
+  renderer.toneMappingExposure = weather.exposure;
+  if ($('weather')) $('weather').textContent = weather.label;
+  if ($('surfaceValue')) $('surfaceValue').innerHTML = `${weather.surface} <i class="surface-dot"></i>`;
+  rain.visible = weather.rain;
+  showToast(weather.label, weather.rain ? 'Road grip and visibility reduced.' : 'Mountain conditions updated.');
+}
+
+const rainPositions = new Float32Array(700 * 3);
+for (let i = 0; i < rainPositions.length; i += 3) {
+  rainPositions[i] = (Math.random() - 0.5) * 420;
+  rainPositions[i + 1] = 20 + Math.random() * 90;
+  rainPositions[i + 2] = (Math.random() - 0.5) * 420;
+}
+const rainGeometry = new THREE.BufferGeometry();
+rainGeometry.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+const rain = new THREE.Points(rainGeometry, new THREE.PointsMaterial({ color: 0xcbded9, size: 0.13, transparent: true, opacity: 0.75 }));
+rain.visible = false;
+scene.add(rain);
 
 function finishRace(won) {
   if (!raceActive) return;
@@ -367,14 +473,12 @@ function finishRace(won) {
   raceFinished = true;
   $('raceStatus').classList.add('hidden');
   $('finishBanner').classList.remove('hidden');
-  $('finishTitle').textContent = won ? 'RIDGE RUNNER' : 'THE GHOST WAS FASTER';
-  if (won) {
-    worldSave.money += 1250;
-    saveWorld();
-  }
+  const reward = won ? 1250 : 0;
+  $('finishTitle').textContent = won ? 'RIDGE RUNNER' : (raceType === 'drift' ? 'DRIFT TARGET MISSED' : 'THE GHOST WAS FASTER');
+  if (won) { worldSave.money += reward; saveWorld(); }
   $('finishDetail').textContent = won
-    ? `You beat Mika. Time ${$('raceTime').textContent} · Reward ₱1,250`
-    : `Mika crossed first · Your time ${$('raceTime').textContent}`;
+    ? `${raceType === 'time' ? 'Target completed' : raceType === 'drift' ? `Drift score ${Math.round(driftScore)}` : 'You beat Mika'}. Time ${$('raceTime').textContent} · Reward ₱${reward.toLocaleString('en-PH')}`
+    : `Event incomplete · Your time ${$('raceTime').textContent}`;
 }
 $('finishClose').addEventListener('click', () => {
   $('finishBanner').classList.add('hidden');
@@ -453,12 +557,22 @@ $('worldPanel').addEventListener('click', (event) => {
     const id = upgrade.dataset.upgrade, cost = Number(upgrade.dataset.cost);
     if (worldSave.money < cost) return showToast('NOT ENOUGH CASH', 'Win races or save more pesos.');
     worldSave.money -= cost; worldSave.upgrades[id] = (worldSave.upgrades[id] || 0) + 1;
+    if (id === 'paint') {
+      player.traverse((object) => {
+        if (object.isMesh && object.material?.color && object.geometry?.parameters?.width === 2.15) object.material.color.setHex(0x6f9b70);
+      });
+    }
     saveWorld(); openPropertyPanel('garage'); showToast('UPGRADE INSTALLED', `${upgradeRow(id, '', '', cost).includes('Engine') ? 'Vehicle tuned' : 'Vehicle modified'}.`);
   }
   if (buy) {
     const name = buy.dataset.buy, cost = Number(buy.dataset.cost);
     if (worldSave.money < cost) return showToast('NOT ENOUGH CASH', 'Complete races to earn more money.');
-    worldSave.money -= cost; worldSave.owned.push(name); worldSave.activeCar = name; saveWorld(); openPropertyPanel('dealer');
+    worldSave.money -= cost; worldSave.owned.push(name); worldSave.activeCar = name;
+    const carColors = { 'Ridgeway Turbo': 0x7e9f78, 'Sierra Trail': 0x9b8067, 'Manila Classic': 0x8c9aa6 };
+    player.traverse((object) => {
+      if (object.isMesh && object.material?.color && object.geometry?.parameters?.width === 2.15) object.material.color.setHex(carColors[name] || 0xc8d7b4);
+    });
+    saveWorld(); openPropertyPanel('dealer');
     showToast('NEW CAR ACQUIRED', `${name} added to your garage.`);
   }
   if (house) {
@@ -501,6 +615,10 @@ function updateHUD() {
   }
   const [label, deg] = headingLabel(playerYaw);
   $('headingValue').innerHTML = `${label} <small>${String(Math.round(deg)).padStart(3, '0')}°</small>`;
+  if ($('fuelValue')) $('fuelValue').textContent = `${Math.ceil(fuel)}%`;
+  if ($('fuelBar')) $('fuelBar').style.width = `${fuel}%`;
+  if ($('damageValue')) $('damageValue').textContent = `${Math.ceil(damage)}%`;
+  if ($('damageBar')) $('damageBar').style.width = `${damage}%`;
   if (player.position.z < -180) updateDestination('marilaque');
   else if (player.position.z > -80) updateDestination('antipolo');
 }
@@ -544,15 +662,23 @@ function animate(now) {
     const right = isDown('d', 'arrowright');
     const handbrake = isDown(' ', 'brake');
 
-    if (forward) speed += (32 - speed * .035) * dt;
+    const engineLevel = worldSave.upgrades.engine || 0;
+    const handlingLevel = worldSave.upgrades.handling || 0;
+    const wetPenalty = weatherIndex === 2 ? 0.82 : 1;
+    if (forward) speed += (32 + engineLevel * 4 - speed * (.035 - engineLevel * .002)) * dt * wetPenalty;
     else if (back) speed -= 24 * dt;
     else speed *= Math.pow(.985, dt * 60);
-    if (handbrake) speed *= Math.pow(.94, dt * 60);
-    speed = clamp(speed, -14, 118);
+    if (handbrake) speed *= Math.pow(.94 - handlingLevel * .004, dt * 60);
+    speed = clamp(speed, -14, 118 + engineLevel * 8);
+
+    if (fuel > 0 && Math.abs(speed) > 2) fuel = clamp(fuel - dt * (0.018 + Math.abs(speed) / 9000), 0, 100);
+    if (fuel <= 0) speed *= Math.pow(.96, dt * 60);
+
+    if (handbrake && Math.abs(speed) > 28) driftScore += Math.abs(speed) * dt * (1 + handlingLevel * .12);
 
     if (Math.abs(speed) > 1.2) {
       const steering = (right ? 1 : 0) - (left ? 1 : 0);
-      playerYaw += steering * dt * (0.42 + Math.min(Math.abs(speed) / 100, 1) * .48) * (speed >= 0 ? 1 : -1);
+      playerYaw += steering * dt * (0.42 + handlingLevel * .035 + Math.min(Math.abs(speed) / 100, 1) * .48) * (speed >= 0 ? 1 : -1);
     }
     heading = lerp(heading, playerYaw, .12);
     player.rotation.y = heading;
@@ -563,6 +689,14 @@ function animate(now) {
     player.position.z = clamp(player.position.z, -760, 140);
     player.position.y = terrainHeight(player.position.x, player.position.z) + .05;
     playerRouteT = nearestRoute(player.position.x, player.position.z).t;
+
+    if (weatherIndex === 2 && handbrake && Math.abs(speed) > 20) damage = clamp(damage - dt * .025, 0, 100);
+    if (nearestRoute(player.position.x, player.position.z).distance > 19) damage = clamp(damage - dt * .018, 0, 100);
+
+    if (player.position.z > 18 && player.position.x > 10 && player.position.x < 70) {
+      if (fuel < 100) fuel = clamp(fuel + dt * 8, 0, 100);
+      if (damage < 100) damage = clamp(damage + dt * 5, 0, 100);
+    }
     for (const wheel of player.userData.wheels) wheel.rotation.x -= speed * dt * 1.9;
   } else {
     const forward = isDown('w', 'arrowup');
@@ -591,18 +725,60 @@ function animate(now) {
     const minutes = Math.floor(elapsed / 60);
     const seconds = elapsed - minutes * 60;
     $('raceTime').textContent = `${String(minutes).padStart(2, '0')}:${seconds.toFixed(1).padStart(4, '0')}`;
-    rivalSpeed = lerp(rivalSpeed, 55 + Math.min(12, elapsed * .12), .018);
-    rivalRouteT = clamp(rivalRouteT + rivalSpeed * dt / routeCurve.getLength(), 0, 1);
-    const rivalPoint = routePoint(rivalRouteT);
-    rival.position.copy(rivalPoint); rival.position.y += .05;
-    rival.rotation.y = Math.atan2(routeTangent(rivalRouteT).x, routeTangent(rivalRouteT).z);
 
-    if (rivalRouteT >= .98) finishRace(false);
-    else if (playerRouteT >= .98) finishRace(true);
+    if (raceType !== 'time') {
+      rival.visible = raceType === 'sprint';
+      rivalSpeed = lerp(rivalSpeed, 55 + Math.min(12, elapsed * .12), .018);
+      if (raceType === 'sprint') {
+        rivalRouteT = clamp(rivalRouteT + rivalSpeed * dt / routeCurve.getLength(), 0, 1);
+        const rivalPoint = routePoint(rivalRouteT);
+        rival.position.copy(rivalPoint); rival.position.y += .05;
+        rival.rotation.y = Math.atan2(routeTangent(rivalRouteT).x, routeTangent(rivalRouteT).z);
+      }
+    } else rival.visible = false;
+
+    const nextCheckpoint = checkpointTs[checkpointIndex];
+    if (nextCheckpoint && playerRouteT >= nextCheckpoint) {
+      checkpointIndex++;
+      $('raceProgress').textContent = raceType === 'drift'
+        ? `DRIFT SCORE ${String(Math.round(driftScore)).padStart(3, '0')} / 1,200`
+        : `CHECKPOINT ${String(Math.min(checkpointIndex + 1, 4)).padStart(2, '0')} / 04`;
+      showToast('CHECKPOINT', `${checkpointIndex} of 4 reached.`);
+    }
+
+    if (raceType === 'drift') {
+      $('raceProgress').textContent = `DRIFT SCORE ${String(Math.round(driftScore)).padStart(3, '0')} / 1,200`;
+      if (driftScore >= 1200 && playerRouteT >= .98) finishRace(true);
+      else if (playerRouteT >= .98) finishRace(false);
+    } else if (raceType === 'time') {
+      if (elapsed <= 75 && playerRouteT >= .98) finishRace(true);
+      else if (elapsed > 75 && playerRouteT < .98) finishRace(false);
+      else $('raceProgress').textContent = `TIME TARGET 01:15 · ${$('raceTime').textContent}`;
+    } else {
+      if (rivalRouteT >= .98) finishRace(false);
+      else if (playerRouteT >= .98) finishRace(true);
+    }
   } else {
     rival.position.y = terrainHeight(rival.position.x, rival.position.z) + .05;
   }
 
+  if (fuel <= 0) showToast?.('OUT OF FUEL', 'Walk to a stop or switch to free roam.');
+  for (const trafficCar of traffic) {
+    trafficCar.userData.trafficT = (trafficCar.userData.trafficT + trafficCar.userData.trafficDirection * trafficCar.userData.trafficSpeed * dt / routeCurve.getLength() + 1) % 1;
+    const trafficPoint = routePoint(trafficCar.userData.trafficT);
+    trafficCar.position.copy(trafficPoint);
+    trafficCar.position.y += .05;
+    trafficCar.rotation.y = Math.atan2(routeTangent(trafficCar.userData.trafficT).x, routeTangent(trafficCar.userData.trafficT).z);
+  }
+  if (rain.visible) {
+    const attr = rain.geometry.attributes.position;
+    for (let i = 1; i < attr.array.length; i += 3) {
+      attr.array[i] -= 35 * dt;
+      if (attr.array[i] < 2) attr.array[i] = 110;
+    }
+    attr.needsUpdate = true;
+    rain.position.copy(player.position);
+  }
   updateHUD();
   drawMap();
   const nearbyProperty = getNearbyProperty();
